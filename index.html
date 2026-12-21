@@ -1,0 +1,559 @@
+11.html
+100‎%‎
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#090e1c">
+<title>أوديسة هيلين — متاهات الكائنات v3</title>
+<style>
+  :root {
+    --bg: #090e1c;
+    --panel: rgba(17, 26, 48, 0.9);
+    --accent: #34d399;
+    --gold: #fbbf24;
+    --rose: #fb7185;
+    --text: #e2e8f0;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100dvh;
+    background: var(--bg); color: var(--text); overflow: hidden;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+  #game { width: 100vw; height: 100dvh; display: block; touch-action: none; }
+  .hud {
+    position: fixed; top: max(10px, env(safe-area-inset-top)); left: 10px; right: 10px;
+    display: flex; justify-content: space-between; align-items: center;
+    pointer-events: none; z-index: 10; gap: 6px;
+  }
+  .pill {
+    pointer-events: auto;
+    background: var(--panel); border: 1px solid rgba(255,255,255,0.16);
+    backdrop-filter: blur(8px); border-radius: 999px;
+    padding: 7px 12px; font-weight: 800; font-size: clamp(12px, 3.3vw, 15px);
+    display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap;
+  }
+  .tray {
+    position: fixed; bottom: max(10px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+    background: var(--panel); border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 999px; padding: 6px 14px; display: flex; gap: 6px;
+    z-index: 10; pointer-events: none; min-height: 34px; align-items: center; max-width: 92vw; overflow: hidden;
+  }
+  .gem {
+    width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0;
+    background: radial-gradient(circle at 30% 30%, #fef08a, #f59e0b);
+    box-shadow: 0 0 10px rgba(251,191,36,0.75);
+  }
+  .badge-trophy { font-size: 15px; }
+  #kiss-overlay {
+    position: fixed; inset: 0; pointer-events: none; z-index: 25;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    opacity: 0; transform: scale(0.4); transition: opacity 0.25s ease, transform 0.35s cubic-bezier(0.22,1,0.36,1);
+  }
+  #kiss-overlay.show { opacity: 1; transform: scale(1); }
+  .kiss-mark {
+    font-size: clamp(92px, 28vw, 160px);
+    filter: drop-shadow(0 0 28px rgba(251,113,133,0.9));
+  }
+  .reward-icons {
+    display: flex; gap: 14px; font-size: clamp(32px, 9vw, 52px); margin-top: 8px;
+  }
+  .modal {
+    position: fixed; inset: 0; background: rgba(5,9,18,0.85);
+    display: none; align-items: center; justify-content: center; z-index: 30; padding: 20px;
+  }
+  .modal.open { display: flex; }
+  .card {
+    width: 100%; max-width: 400px; background: #121c33;
+    border: 1px solid rgba(255,255,255,0.16); border-radius: 20px; padding: 20px;
+  }
+  .row { display: flex; justify-content: space-between; align-items: center; margin: 12px 0; font-size: 14px; }
+  button {
+    background: var(--accent); color: #052019; border: none; border-radius: 12px;
+    padding: 10px 14px; font-weight: 800; cursor: pointer;
+  }
+  button.secondary { background: rgba(255,255,255,0.12); color: var(--text); }
+  #rest {
+    position: fixed; inset: 0; background: #060913; z-index: 40;
+    display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  }
+  #rest.open { display: flex; }
+  .orb {
+    width: 110px; height: 110px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #a7f3d0, #047857 70%);
+    animation: breathe 5s ease-in-out infinite;
+  }
+  @keyframes breathe { 0%,100% { transform: scale(0.85); opacity: 0.65; } 50% { transform: scale(1.15); opacity: 1; } }
+</style>
+</head>
+<body>
+<div class="hud">
+  <div class="pill" id="lvl-pill">L1</div>
+  <div class="pill" id="reward-pill">★ 0</div>
+  <div class="pill" id="lock-btn">🔒</div>
+</div>
+
+<canvas id="game"></canvas>
+<div class="tray" id="tray"></div>
+
+<div id="kiss-overlay">
+  <div class="kiss-mark">💋</div>
+  <div class="reward-icons" id="reward-icons">🌸 ✨ 🏆</div>
+</div>
+
+<div id="rest">
+  <div class="orb"></div>
+  <div id="rest-txt" style="font-size:22px;font-weight:800;color:#34d399;">00:20</div>
+</div>
+
+<div class="modal" id="pin-modal">
+  <div class="card">
+    <h3 style="margin:0 0 10px;">PIN</h3>
+    <input id="pin-input" type="password" inputmode="numeric" maxlength="4" placeholder="1234"
+      style="width:100%;padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,0.2);background:#090e1c;color:#fff;font-size:18px;text-align:center;">
+    <div style="display:flex;gap:8px;margin-top:12px;">
+      <button id="pin-ok" style="flex:1;">OK</button>
+      <button class="secondary" id="pin-cancel" style="flex:1;">✕</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="parent-modal">
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h3 style="margin:0;">Parent</h3>
+      <button class="secondary" id="close-parent">✕</button>
+    </div>
+    <div class="row"><span>Level (1–50)</span><input id="lvl-range" type="range" min="1" max="50" value="1"><span id="lvl-num">1</span></div>
+    <div class="row"><span>Sound</span><input id="snd-chk" type="checkbox" checked></div>
+    <div class="row"><span>Fast-Track</span><input id="ft-chk" type="checkbox" checked></div>
+    <div style="display:flex;gap:8px;margin-top:14px;">
+      <button id="rest-btn" style="flex:1;">Eye Rest</button>
+      <button class="secondary" id="reset-btn" style="flex:1;">Reset</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const KEY = 'helen_maze_v3_11html';
+const defaults = { level: 1, stars: 0, gems: 0, bumps: 0, sound: true, fastTrack: true, sessionSec: 0, pin: '1234' };
+let state = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}'));
+const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+
+const PAIRS = [
+  ['🐇','🥕'], ['🐱','🐟'], ['🐶','🦴'], ['👧','👩'], ['🐝','🌸'],
+  ['🐒','🍌'], ['🐻','🍯'], ['🐿️','🌰'], ['🐦','🪺'], ['🐸','🪷'],
+  ['🐄','🌿'], ['🦊','🍇'], ['🐧','❄️'], ['🐘','💦'], ['🦁','👑'],
+  ['🦋','🌺'], ['🐴','🍎'], ['🐢','🥬'], ['🦉','🌙'], ['🐙','🫧'],
+  ['🐑','☁️'], ['🦔','🍓'], ['🐨','🍃'], ['🐼','🎋'], ['🐳','🌊'],
+  ['🦒','🌳'], ['🐷','🫧'], ['🐔','🥚'], ['🦆','💧'], ['🦕','🌋'],
+  ['🦀','🏖️'], ['🦄','🌈'], ['🐉','🔥'], ['🦇','🕯️'], ['🐪','🏜️'],
+  ['🦔','🍄'], ['🐠','🪸'], ['🦚','🪶'], ['🐺','🌕'], ['🦫','🪵'],
+  ['🐞','🍀'], ['🦢','🦢'], ['🐬','⚓'], ['🦓','🌾'], ['🦩','🌅'],
+  ['🦔','🫐'], ['🐒','🥥'], ['🐥','🌞'], ['👧','🧸'], ['👑','💎']
+];
+
+const PALETTE = [
+  { body: '#fb7185', core: '#ffe4e6', ring: '#e11d48' },
+  { body: '#38bdf8', core: '#bae6fd', ring: '#0284c7' },
+  { body: '#fbbf24', core: '#fef08a', ring: '#d97706' }
+];
+
+let actx = null;
+function tone(freq, dur = 0.14) {
+  if (!state.sound) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(freq, actx.currentTime);
+    g.gain.setValueAtTime(0.001, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.09, actx.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + dur + 0.02);
+  } catch (e) {}
+}
+
+function speakBravoHelen() {
+  if (!state.sound || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance('Bravo Helen');
+    u.lang = 'en-US';
+    u.rate = 0.95;
+    u.pitch = 1.25;
+    window.speechSynthesis.speak(u);
+  } catch (e) {}
+}
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, dpr = 1;
+let cols = 5, rows = 7, cell = 64, offX = 0, offY = 0;
+let grid = [], solutionSet = new Set(), entities = [], activeId = null;
+let trail = [], particles = [], rewardFlash = 0, startMs = 0, lastMove = 0, advancing = false;
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  W = canvas.clientWidth = window.innerWidth;
+  H = canvas.clientHeight = window.innerHeight;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  buildMaze();
+}
+window.addEventListener('resize', resize);
+
+function seededRand(seed) {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+function buildMaze() {
+  const diff = Math.min(1, (state.level - 1) / 49);
+  cols = diff < 0.2 ? 5 : diff < 0.55 ? 7 : 9;
+  rows = diff < 0.2 ? 7 : diff < 0.55 ? 9 : 11;
+  const topPad = 68;
+  const bottomPad = 66;
+  const usableW = Math.max(220, W - 20);
+  const usableH = Math.max(260, H - topPad - bottomPad);
+  cell = Math.floor(Math.min(usableW / cols, usableH / rows));
+  offX = Math.floor((W - cols * cell) / 2);
+  offY = Math.floor(topPad + (usableH - rows * cell) / 2);
+
+  const rand = seededRand(state.level * 104729 + 31);
+  grid = Array.from({ length: rows }, () => Array.from({ length: cols }, () => ({ w: [1, 1, 1, 1], visited: false })));
+
+  // Pure spanning tree: ONLY ONE unique path between any two cells!
+  const sr = rows - 1, sc = Math.floor(cols / 2);
+  const gr = 0, gc = Math.floor(cols / 2);
+  const stack = [[sr, sc]];
+  grid[sr][sc].visited = true;
+  const dirs = [[0, -1, 0, 2], [1, 0, 1, 3], [0, 1, 2, 0], [-1, 0, 3, 1]];
+  while (stack.length) {
+    const [r, c] = stack[stack.length - 1];
+    const nbrs = dirs.map(([dc, dr, w1, w2]) => [r + dr, c + dc, w1, w2])
+      .filter(([nr, nc]) => nr >= 0 && nr < rows && nc >= 0 && nc < cols && !grid[nr][nc].visited);
+    if (!nbrs.length) { stack.pop(); continue; }
+    const [nr, nc, w1, w2] = nbrs[Math.floor(rand() * nbrs.length)];
+    grid[r][c].w[w1] = 0;
+    grid[nr][nc].w[w2] = 0;
+    grid[nr][nc].visited = true;
+    stack.push([nr, nc]);
+  }
+
+  // Compute unique solution path for subtle visual polish
+  const parent = Array.from({ length: rows }, () => Array(cols).fill(null));
+  const q = [[sr, sc]];
+  parent[sr][sc] = [-1, -1];
+  while (q.length) {
+    const [r, c] = q.shift();
+    if (r === gr && c === gc) break;
+    for (const [dc, dr, d] of [[0,-1,0],[1,0,1],[0,1,2],[-1,0,3]]) {
+      const nr = r + dr, nc = c + dc;
+      if (!grid[r][c].w[d] && nr >= 0 && nr < rows && nc >= 0 && nc < cols && !parent[nr][nc]) {
+        parent[nr][nc] = [r, c];
+        q.push([nr, nc]);
+      }
+    }
+  }
+  solutionSet = new Set();
+  let cur = [gr, gc];
+  while (cur && cur[0] !== -1) {
+    solutionSet.add(`${cur[0]},${cur[1]}`);
+    cur = parent[cur[0]][cur[1]];
+  }
+
+  const pair = PAIRS[(state.level - 1) % PAIRS.length];
+  const pal = PALETTE[(state.level - 1) % PALETTE.length];
+  const startX = offX + (sc + 0.5) * cell;
+  const startY = offY + (sr + 0.5) * cell;
+  entities = [{
+    id: 0, pal, actor: pair[0], goalIcon: pair[1],
+    x: startX, y: startY, sx: startX, sy: startY,
+    gx: offX + (gc + 0.5) * cell, gy: offY + (gr + 0.5) * cell,
+    r: cell * 0.36, done: false
+  }];
+
+  trail = [];
+  activeId = null;
+  advancing = false;
+  state.bumps = 0;
+  startMs = performance.now();
+  lastMove = performance.now();
+  updateHud();
+}
+
+function updateHud() {
+  const pair = PAIRS[(state.level - 1) % PAIRS.length];
+  const punishTag = state.level >= 25 ? ' ⚡' : '';
+  document.getElementById('lvl-pill').textContent = `L${state.level}/50 ${pair[0]}→${pair[1]}${punishTag}`;
+  document.getElementById('reward-pill').textContent = `★ ${state.stars}`;
+  const tray = document.getElementById('tray');
+  tray.innerHTML = '';
+  const shown = Math.min(10, state.gems);
+  for (let i = 0; i < shown; i++) {
+    const g = document.createElement('i');
+    g.className = 'gem';
+    tray.appendChild(g);
+  }
+  const milestones = Math.floor(state.level / 5);
+  if (milestones > 0) {
+    const t = document.createElement('span');
+    t.className = 'badge-trophy';
+    t.textContent = '🏆'.repeat(Math.min(4, milestones));
+    tray.appendChild(t);
+  }
+}
+
+function collidesWall(nx, ny, r) {
+  const c = Math.floor((nx - offX) / cell);
+  const rIdx = Math.floor((ny - offY) / cell);
+  if (rIdx < 0 || rIdx >= rows || c < 0 || c >= cols) return true;
+  const pad = Math.max(3, cell * 0.14);
+  const localX = nx - (offX + c * cell);
+  const localY = ny - (offY + rIdx * cell);
+  const w = grid[rIdx][c].w;
+  if (w[0] && localY - r < pad) return true;
+  if (w[1] && localX + r > cell - pad) return true;
+  if (w[2] && localY + r > cell - pad) return true;
+  if (w[3] && localX - r < pad) return true;
+  return false;
+}
+
+function burst(x, y, color) {
+  for (let i = 0; i < 32; i++) {
+    const a = (Math.PI * 2 * i) / 32;
+    const sp = 2.5 + Math.random() * 6.5;
+    particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, color });
+  }
+}
+
+function showKissAndRewards(isMilestone) {
+  const ov = document.getElementById('kiss-overlay');
+  const icons = document.getElementById('reward-icons');
+  icons.textContent = isMilestone ? '👑 🌟 🎉 🏆 🌹' : '💖 ✨ 🌸';
+  ov.classList.add('show');
+  setTimeout(() => ov.classList.remove('show'), isMilestone ? 1800 : 1150);
+}
+
+function celebrateLevel() {
+  if (advancing) return;
+  advancing = true;
+  const completedLevel = state.level;
+  const elapsed = (performance.now() - startMs) / 1000;
+  const fast = state.fastTrack && elapsed < 14 && state.bumps < 3;
+  state.stars += fast ? 2 : 1;
+  state.gems += 1;
+  state.level = Math.min(50, state.level + (fast ? 2 : 1));
+  rewardFlash = 1;
+
+  const isMilestone = completedLevel % 5 === 0 || state.level % 5 === 0;
+  showKissAndRewards(isMilestone);
+  tone(587.33, 0.16);
+  setTimeout(() => tone(880, 0.25), 110);
+  if (isMilestone) speakBravoHelen();
+
+  const ent = entities[0];
+  burst(ent.gx, ent.gy, '#fb7185');
+  save();
+  updateHud();
+  setTimeout(buildMaze, isMilestone ? 1650 : 1050);
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (advancing) return;
+  lastMove = performance.now();
+  const ent = entities[0];
+  if (!ent || ent.done) return;
+  if (Math.hypot(e.clientX - ent.x, e.clientY - ent.y) <= ent.r * 1.85) {
+    activeId = 0;
+    tone(440, 0.08);
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (activeId === null || advancing) return;
+  lastMove = performance.now();
+  const ent = entities[0];
+  if (!ent || ent.done) return;
+
+  const steps = 8;
+  const dx = (e.clientX - ent.x) / steps, dy = (e.clientY - ent.y) / steps;
+  for (let s = 0; s < steps; s++) {
+    const nx = ent.x + dx, ny = ent.y + dy;
+    if (!collidesWall(nx, ny, ent.r * 0.7)) {
+      ent.x = nx; ent.y = ny;
+      trail.push({ x: ent.x, y: ent.y, color: ent.pal.body, life: 0.75 });
+    } else {
+      state.bumps++;
+      break;
+    }
+  }
+  if (Math.hypot(ent.x - ent.gx, ent.y - ent.gy) < cell * 0.48) {
+    ent.done = true;
+    activeId = null;
+    celebrateLevel();
+  }
+});
+
+function releaseFinger() {
+  if (activeId === null || advancing) return;
+  activeId = null;
+  const ent = entities[0];
+  if (!ent || ent.done) return;
+  // In the second half of levels (25..50), lifting finger resets to start as a smart persistence cue
+  if (state.level >= 25) {
+    ent.x = ent.sx;
+    ent.y = ent.sy;
+    trail = [];
+    tone(240, 0.14);
+    burst(ent.x, ent.y, '#fbbf24');
+  }
+}
+window.addEventListener('pointerup', releaseFinger);
+window.addEventListener('pointercancel', releaseFinger);
+
+function drawBadge(x, y, r, pal, icon, scale = 1, isGoal = false) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  const g = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
+  g.addColorStop(0, isGoal ? 'rgba(255,255,255,0.24)' : pal.core);
+  g.addColorStop(0.65, isGoal ? 'rgba(15,23,42,0.86)' : pal.body);
+  g.addColorStop(1, pal.ring);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = isGoal ? 4 : 2.5;
+  ctx.strokeStyle = isGoal ? pal.body : '#ffffff';
+  ctx.stroke();
+
+  ctx.font = `${Math.round(r * 1.15)}px system-ui, "Apple Color Emoji", "Segoe UI Emoji"`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(icon, 0, 2);
+  ctx.restore();
+}
+
+function render() {
+  const now = performance.now();
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#101b36');
+  bg.addColorStop(1, '#070b16');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+  ctx.lineWidth = Math.max(3, cell * 0.065);
+  ctx.lineCap = 'round';
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = offX + c * cell, y = offY + r * cell;
+      ctx.fillStyle = solutionSet.has(`${r},${c}`) ? 'rgba(52,211,153,0.05)' : 'rgba(255,255,255,0.025)';
+      ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
+      const w = grid[r][c].w;
+      ctx.beginPath();
+      if (w[0]) { ctx.moveTo(x, y); ctx.lineTo(x + cell, y); }
+      if (w[1]) { ctx.moveTo(x + cell, y); ctx.lineTo(x + cell, y + cell); }
+      if (w[2]) { ctx.moveTo(x, y + cell); ctx.lineTo(x + cell, y + cell); }
+      if (w[3]) { ctx.moveTo(x, y); ctx.lineTo(x, y + cell); }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  if (now - lastMove > 3500 && !advancing) {
+    const ent = entities[0];
+    if (ent) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(251, 113, 133, 0.55)';
+      ctx.setLineDash([8, 10]);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(ent.x, ent.y);
+      ctx.lineTo(ent.gx, ent.gy);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  trail = trail.filter(t => t.life > 0.03);
+  for (const t of trail) {
+    t.life *= 0.94;
+    ctx.globalAlpha = t.life * 0.65;
+    ctx.fillStyle = t.color;
+    ctx.beginPath(); ctx.arc(t.x, t.y, cell * 0.14, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  const pulse = 1 + Math.sin(now * 0.007) * 0.08;
+  for (const ent of entities) {
+    drawBadge(ent.gx, ent.gy, ent.r * 1.05, ent.pal, ent.goalIcon, pulse, true);
+    drawBadge(ent.x, ent.y, ent.r, ent.pal, ent.actor, activeId === ent.id ? 1.15 : 1, false);
+  }
+
+  particles = particles.filter(p => p.life > 0.02);
+  for (const p of particles) {
+    p.x += p.vx; p.y += p.vy; p.life *= 0.93;
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  if (rewardFlash > 0.02) {
+    ctx.fillStyle = `rgba(251,113,133,${rewardFlash * 0.16})`;
+    ctx.fillRect(0, 0, W, H);
+    rewardFlash *= 0.92;
+  }
+
+  requestAnimationFrame(render);
+}
+
+const pinModal = document.getElementById('pin-modal');
+const parentModal = document.getElementById('parent-modal');
+document.getElementById('lock-btn').onclick = () => { document.getElementById('pin-input').value = ''; pinModal.classList.add('open'); };
+document.getElementById('pin-cancel').onclick = () => pinModal.classList.remove('open');
+document.getElementById('pin-ok').onclick = () => {
+  if (document.getElementById('pin-input').value === state.pin) {
+    pinModal.classList.remove('open');
+    const rng = document.getElementById('lvl-range');
+    rng.value = state.level;
+    document.getElementById('lvl-num').textContent = state.level;
+    rng.oninput = () => { state.level = Number(rng.value); document.getElementById('lvl-num').textContent = state.level; save(); buildMaze(); };
+    document.getElementById('snd-chk').checked = state.sound;
+    document.getElementById('snd-chk').onchange = (e) => { state.sound = e.target.checked; save(); };
+    document.getElementById('ft-chk').checked = state.fastTrack;
+    document.getElementById('ft-chk').onchange = (e) => { state.fastTrack = e.target.checked; save(); };
+    parentModal.classList.add('open');
+  }
+};
+document.getElementById('close-parent').onclick = () => parentModal.classList.remove('open');
+document.getElementById('reset-btn').onclick = () => { state = Object.assign({}, defaults); save(); buildMaze(); parentModal.classList.remove('open'); };
+
+function restEye(sec = 20) {
+  parentModal.classList.remove('open');
+  const el = document.getElementById('rest'), txt = document.getElementById('rest-txt');
+  el.classList.add('open');
+  let rem = sec; txt.textContent = `00:${String(rem).padStart(2,'0')}`;
+  const iv = setInterval(() => {
+    rem--; txt.textContent = `00:${String(Math.max(0,rem)).padStart(2,'0')}`;
+    if (rem <= 0) { clearInterval(iv); el.classList.remove('open'); }
+  }, 1000);
+}
+document.getElementById('rest-btn').onclick = () => restEye(20);
+setInterval(() => { state.sessionSec++; if (state.sessionSec % 600 === 0) restEye(20); }, 1000);
+
+resize();
+render();
+</script>
+</body>
+</html>
+جارٍ عرض 11.html.
