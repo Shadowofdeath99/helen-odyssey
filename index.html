@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#090e1c">
-<title>أوديسة هيلين — متاهات الكائنات v5</title>
+<title>Helen Odyssey</title>
 <style>
   :root {
     --bg: #090e1c;
@@ -130,7 +130,7 @@
 </div>
 
 <script>
-const KEY = 'helen_maze_v5_11html';
+const KEY = 'helen_maze_v6_battery';
 const defaults = { level: 1, stars: 0, gems: 0, bumps: 0, sound: true, fastTrack: true, sessionSec: 0, pin: '1234' };
 let state = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}'));
 const save = () => localStorage.setItem(KEY, JSON.stringify(state));
@@ -156,9 +156,10 @@ const PALETTE = [
 
 let actx = null;
 function tone(freq, dur = 0.12) {
-  if (!state.sound) return;
+  if (!state.sound || isPaused) return;
   try {
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
     const o = actx.createOscillator(), g = actx.createGain();
     o.type = 'triangle';
     o.frequency.setValueAtTime(freq, actx.currentTime);
@@ -171,7 +172,7 @@ function tone(freq, dur = 0.12) {
 }
 
 function speakBravoHelen() {
-  if (!state.sound || !('speechSynthesis' in window)) return;
+  if (!state.sound || isPaused || !('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance('Bravo Helen');
@@ -186,10 +187,56 @@ let W = 0, H = 0, dpr = 1;
 let cols = 5, rows = 7, cell = 64, offX = 0, offY = 0;
 let grid = [], solutionSet = new Set(), entity = null;
 let drawing = false, pointerId = null;
-let pathPoints = []; // [{x, y}]
-let fingerLamp = null; // {x, y} only while finger is down
-let resumeLamp = null; // {x, y} green lamp at last point when finger lifts
+let pathPoints = [];
+let fingerLamp = null;
+let resumeLamp = null;
 let particles = [], rewardFlash = 0, startMs = 0, lastMove = 0, advancing = false;
+let rafId = null, isPaused = false, eyeRestTimer = null;
+
+function saveSnapshot() {
+  save();
+  try {
+    localStorage.setItem(KEY + '_snap', JSON.stringify({
+      level: state.level, W, H, pathPoints, resumeLamp
+    }));
+  } catch (e) {}
+}
+
+function restoreSnapshot() {
+  try {
+    const raw = localStorage.getItem(KEY + '_snap');
+    if (!raw) return;
+    const snap = JSON.parse(raw);
+    if (snap && snap.level === state.level && snap.W === W && snap.H === H &&
+        Array.isArray(snap.pathPoints) && snap.pathPoints.length > 0) {
+      pathPoints = snap.pathPoints;
+      resumeLamp = snap.resumeLamp || null;
+    }
+  } catch (e) {}
+}
+
+function pauseEngine() {
+  if (isPaused) return;
+  isPaused = true;
+  drawing = false; pointerId = null; fingerLamp = null;
+  saveSnapshot();
+  if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+  try { if (actx && actx.state === 'running') actx.suspend(); } catch (e) {}
+  try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (e) {}
+}
+
+function resumeEngine() {
+  if (!isPaused) return;
+  isPaused = false;
+  lastMove = performance.now();
+  try { if (actx && actx.state === 'suspended') actx.resume(); } catch (e) {}
+  if (rafId === null) rafId = requestAnimationFrame(render);
+}
+
+document.addEventListener('visibilitychange', () => document.hidden ? pauseEngine() : resumeEngine());
+window.addEventListener('pagehide', pauseEngine);
+window.addEventListener('blur', pauseEngine);
+window.addEventListener('focus', resumeEngine);
 
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 2.5);
@@ -198,7 +245,7 @@ function resize() {
   canvas.width = Math.round(W * dpr);
   canvas.height = Math.round(H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  buildMaze();
+  buildMaze(true);
 }
 window.addEventListener('resize', resize);
 
@@ -208,7 +255,7 @@ function seededRand(seed) {
   return () => (s = (s * 16807) % 2147483647) / 2147483647;
 }
 
-function buildMaze() {
+function buildMaze(tryRestore = false) {
   const diff = Math.min(1, (state.level - 1) / 49);
   cols = diff < 0.2 ? 5 : diff < 0.55 ? 7 : 9;
   rows = diff < 0.2 ? 7 : diff < 0.55 ? 9 : 11;
@@ -267,6 +314,7 @@ function buildMaze() {
   fingerLamp = null;
   drawing = false; pointerId = null; advancing = false;
   state.bumps = 0; startMs = performance.now(); lastMove = performance.now();
+  if (tryRestore) restoreSnapshot();
   updateHud();
 }
 
@@ -286,7 +334,6 @@ function updateHud() {
   }
 }
 
-// Strict wall-crossing check for a segment (x0,y0) -> (x1,y1)
 function segmentCrossesWall(x0, y0, x1, y1, margin) {
   const dist = Math.hypot(x1 - x0, y1 - y0);
   const steps = Math.max(2, Math.ceil(dist / 3));
@@ -374,12 +421,13 @@ function celebrateLevel() {
   setTimeout(() => tone(880, 0.24), 100);
   if (isMilestone) speakBravoHelen();
   burst(entity.gx, entity.gy, '#fb7185');
+  try { localStorage.removeItem(KEY + '_snap'); } catch (e) {}
   save(); updateHud();
-  setTimeout(buildMaze, isMilestone ? 1600 : 1000);
+  setTimeout(() => buildMaze(false), isMilestone ? 1600 : 1000);
 }
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (advancing || !entity) return;
+  if (advancing || !entity || isPaused) return;
   lastMove = performance.now();
   const last = pathPoints[pathPoints.length - 1];
   const anchor = resumeLamp || last;
@@ -397,7 +445,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 function onPointerMove(e) {
-  if (!drawing || e.pointerId !== pointerId || advancing) return;
+  if (!drawing || e.pointerId !== pointerId || advancing || isPaused) return;
   lastMove = performance.now();
   appendValidSegment(e.clientX, e.clientY);
 }
@@ -410,9 +458,9 @@ function releaseFinger(e) {
   fingerLamp = null;
   if (advancing || !entity) return;
   const last = pathPoints[pathPoints.length - 1];
-  // Never reset to start on lift; place a green resume lamp at the exact stop point
   if (Math.hypot(last.x - entity.gx, last.y - entity.gy) >= cell * 0.45) {
     resumeLamp = { x: last.x, y: last.y };
+    saveSnapshot();
     tone(523.25, 0.09);
   }
 }
@@ -446,7 +494,6 @@ function drawLamp(x, y, color, glow, radius, pulse) {
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = grad;
   ctx.beginPath(); ctx.arc(x, y, r * 2.6, 0, Math.PI * 2); ctx.fill();
-
   ctx.fillStyle = color;
   ctx.shadowColor = glow;
   ctx.shadowBlur = 16;
@@ -455,6 +502,7 @@ function drawLamp(x, y, color, glow, radius, pulse) {
 }
 
 function render() {
+  if (isPaused) { rafId = null; return; }
   const now = performance.now();
   const pulse = 0.5 + 0.5 * Math.sin(now * 0.009);
 
@@ -462,7 +510,6 @@ function render() {
   bg.addColorStop(0, '#101b36'); bg.addColorStop(1, '#070b16');
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
 
-  // Maze walls
   ctx.save();
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.58)';
   ctx.lineWidth = Math.max(3, cell * 0.065); ctx.lineCap = 'round';
@@ -482,7 +529,6 @@ function render() {
   }
   ctx.restore();
 
-  // Rose-only drawn line between start and goal (entities stay anchored)
   if (pathPoints.length > 1) {
     ctx.save();
     ctx.strokeStyle = '#fb7185';
@@ -498,19 +544,15 @@ function render() {
     ctx.restore();
   }
 
-  // Green resume lamp at stop point when finger is lifted
   if (resumeLamp && !drawing && !advancing) {
     drawLamp(resumeLamp.x, resumeLamp.y, '#34d399', '#10b981', Math.max(9, cell * 0.16), pulse);
   }
-
-  // Glowing lamp ONLY at finger touch position (not along the whole line)
   if (fingerLamp && drawing && !advancing) {
     drawLamp(fingerLamp.x, fingerLamp.y, '#fde047', '#f59e0b', Math.max(10, cell * 0.18), pulse);
   }
-
   if (entity) {
     drawBadge(entity.gx, entity.gy, entity.r * 1.05, entity.pal, entity.goalIcon, 1 + pulse * 0.08, true);
-    drawBadge(entity.x ?? entity.sx, entity.y ?? entity.sy, entity.r, entity.pal, entity.actor, 1, false);
+    drawBadge(entity.sx, entity.sy, entity.r, entity.pal, entity.actor, 1, false);
   }
 
   particles = particles.filter(p => p.life > 0.02);
@@ -525,7 +567,7 @@ function render() {
     ctx.fillStyle = `rgba(251,113,133,${rewardFlash * 0.16})`;
     ctx.fillRect(0, 0, W, H); rewardFlash *= 0.92;
   }
-  requestAnimationFrame(render);
+  rafId = requestAnimationFrame(render);
 }
 
 const pinModal = document.getElementById('pin-modal');
@@ -537,7 +579,7 @@ document.getElementById('pin-ok').onclick = () => {
     pinModal.classList.remove('open');
     const rng = document.getElementById('lvl-range');
     rng.value = state.level; document.getElementById('lvl-num').textContent = state.level;
-    rng.oninput = () => { state.level = Number(rng.value); document.getElementById('lvl-num').textContent = state.level; save(); buildMaze(); };
+    rng.oninput = () => { state.level = Number(rng.value); document.getElementById('lvl-num').textContent = state.level; localStorage.removeItem(KEY + '_snap'); save(); buildMaze(false); };
     document.getElementById('snd-chk').checked = state.sound;
     document.getElementById('snd-chk').onchange = (e) => { state.sound = e.target.checked; save(); };
     document.getElementById('ft-chk').checked = state.fastTrack;
@@ -546,23 +588,29 @@ document.getElementById('pin-ok').onclick = () => {
   }
 };
 document.getElementById('close-parent').onclick = () => parentModal.classList.remove('open');
-document.getElementById('reset-btn').onclick = () => { state = Object.assign({}, defaults); save(); buildMaze(); parentModal.classList.remove('open'); };
+document.getElementById('reset-btn').onclick = () => { localStorage.removeItem(KEY + '_snap'); state = Object.assign({}, defaults); save(); buildMaze(false); parentModal.classList.remove('open'); };
 
 function restEye(sec = 20) {
   parentModal.classList.remove('open');
   const el = document.getElementById('rest'), txt = document.getElementById('rest-txt');
   el.classList.add('open');
   let rem = sec; txt.textContent = `00:${String(rem).padStart(2,'0')}`;
-  const iv = setInterval(() => {
+  if (eyeRestTimer) clearInterval(eyeRestTimer);
+  eyeRestTimer = setInterval(() => {
+    if (isPaused) return;
     rem--; txt.textContent = `00:${String(Math.max(0,rem)).padStart(2,'0')}`;
-    if (rem <= 0) { clearInterval(iv); el.classList.remove('open'); }
+    if (rem <= 0) { clearInterval(eyeRestTimer); eyeRestTimer = null; el.classList.remove('open'); }
   }, 1000);
 }
 document.getElementById('rest-btn').onclick = () => restEye(20);
-setInterval(() => { state.sessionSec++; if (state.sessionSec % 600 === 0) restEye(20); }, 1000);
+setInterval(() => {
+  if (isPaused) return;
+  state.sessionSec++;
+  if (state.sessionSec % 600 === 0) restEye(20);
+}, 1000);
 
 resize();
-render();
+rafId = requestAnimationFrame(render);
 </script>
 </body>
 </html>
