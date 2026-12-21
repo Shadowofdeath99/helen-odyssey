@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#090e1c">
-<title>أوديسة هيلين — متاهات الكائنات v4</title>
+<title>أوديسة هيلين — متاهات الكائنات v5</title>
 <style>
   :root {
     --bg: #090e1c;
@@ -130,7 +130,7 @@
 </div>
 
 <script>
-const KEY = 'helen_maze_v4_11html';
+const KEY = 'helen_maze_v5_11html';
 const defaults = { level: 1, stars: 0, gems: 0, bumps: 0, sound: true, fastTrack: true, sessionSec: 0, pin: '1234' };
 let state = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}'));
 const save = () => localStorage.setItem(KEY, JSON.stringify(state));
@@ -184,9 +184,12 @@ const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d', { alpha: false });
 let W = 0, H = 0, dpr = 1;
 let cols = 5, rows = 7, cell = 64, offX = 0, offY = 0;
-let grid = [], solutionSet = new Set(), entities = [];
-let dragging = false, pointerId = null, targetX = 0, targetY = 0;
-let trail = [], particles = [], rewardFlash = 0, startMs = 0, lastMove = 0, advancing = false;
+let grid = [], solutionSet = new Set(), entity = null;
+let drawing = false, pointerId = null;
+let pathPoints = []; // [{x, y}]
+let fingerLamp = null; // {x, y} only while finger is down
+let resumeLamp = null; // {x, y} green lamp at last point when finger lifts
+let particles = [], rewardFlash = 0, startMs = 0, lastMove = 0, advancing = false;
 
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 2.5);
@@ -253,24 +256,23 @@ function buildMaze() {
 
   const pair = PAIRS[(state.level - 1) % PAIRS.length];
   const pal = PALETTE[(state.level - 1) % PALETTE.length];
-  const startX = offX + (sc + 0.5) * cell;
-  const startY = offY + (sr + 0.5) * cell;
-  entities = [{
-    id: 0, pal, actor: pair[0], goalIcon: pair[1],
-    x: startX, y: startY, sx: startX, sy: startY,
-    gx: offX + (gc + 0.5) * cell, gy: offY + (gr + 0.5) * cell,
-    r: cell * 0.36, done: false
-  }];
-  targetX = startX; targetY = startY;
-  trail = []; dragging = false; pointerId = null; advancing = false;
+  const sx = offX + (sc + 0.5) * cell;
+  const sy = offY + (sr + 0.5) * cell;
+  const gx = offX + (gc + 0.5) * cell;
+  const gy = offY + (gr + 0.5) * cell;
+
+  entity = { pal, actor: pair[0], goalIcon: pair[1], sx, sy, gx, gy, r: cell * 0.36 };
+  pathPoints = [{ x: sx, y: sy }];
+  resumeLamp = null;
+  fingerLamp = null;
+  drawing = false; pointerId = null; advancing = false;
   state.bumps = 0; startMs = performance.now(); lastMove = performance.now();
   updateHud();
 }
 
 function updateHud() {
   const pair = PAIRS[(state.level - 1) % PAIRS.length];
-  const punishTag = state.level >= 25 ? ' ⚡' : '';
-  document.getElementById('lvl-pill').textContent = `L${state.level}/50 ${pair[0]}→${pair[1]}${punishTag}`;
+  document.getElementById('lvl-pill').textContent = `L${state.level}/50 ${pair[0]}→${pair[1]}`;
   document.getElementById('reward-pill').textContent = `★ ${state.stars}`;
   const tray = document.getElementById('tray');
   tray.innerHTML = '';
@@ -284,43 +286,58 @@ function updateHud() {
   }
 }
 
-function canOccupy(nx, ny, r) {
-  const c = Math.floor((nx - offX) / cell);
-  const rIdx = Math.floor((ny - offY) / cell);
-  if (rIdx < 0 || rIdx >= rows || c < 0 || c >= cols) return false;
-  const pad = Math.max(2, cell * 0.08);
-  const localX = nx - (offX + c * cell);
-  const localY = ny - (offY + rIdx * cell);
-  const w = grid[rIdx][c].w;
-  if (w[0] && localY - r < pad) return false;
-  if (w[1] && localX + r > cell - pad) return false;
-  if (w[2] && localY + r > cell - pad) return false;
-  if (w[3] && localX - r < pad) return false;
-  return true;
+// Strict wall-crossing check for a segment (x0,y0) -> (x1,y1)
+function segmentCrossesWall(x0, y0, x1, y1, margin) {
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const steps = Math.max(2, Math.ceil(dist / 3));
+  for (let i = 1; i <= steps; i++) {
+    const px = x0 + ((x1 - x0) * i) / steps;
+    const py = y0 + ((y1 - y0) * i) / steps;
+    const c = Math.floor((px - offX) / cell);
+    const r = Math.floor((py - offY) / cell);
+    if (r < 0 || r >= rows || c < 0 || c >= cols) return true;
+    const lx = px - (offX + c * cell);
+    const ly = py - (offY + r * cell);
+    const w = grid[r][c].w;
+    if (w[0] && ly < margin) return true;
+    if (w[1] && lx > cell - margin) return true;
+    if (w[2] && ly > cell - margin) return true;
+    if (w[3] && lx < margin) return true;
+  }
+  return false;
 }
 
-// Smooth corner-sliding movement (no sticking!)
-function moveSmooth(ent, gx, gy) {
-  const rad = ent.r * 0.62;
-  const dx = gx - ent.x, dy = gy - ent.y;
+function appendValidSegment(tx, ty) {
+  const last = pathPoints[pathPoints.length - 1];
+  const dx = tx - last.x, dy = ty - last.y;
   const dist = Math.hypot(dx, dy);
-  if (dist < 0.25) return;
-  const steps = Math.max(4, Math.ceil(dist / 5));
-  const sx = dx / steps, sy = dy / steps;
-  for (let i = 0; i < steps; i++) {
-    const nx = ent.x + sx, ny = ent.y + sy;
-    if (canOccupy(nx, ny, rad)) {
-      ent.x = nx; ent.y = ny;
-    } else if (canOccupy(nx, ent.y, rad)) {
-      ent.x = nx;
-    } else if (canOccupy(ent.x, ny, rad)) {
-      ent.y = ny;
+  if (dist < 2) return;
+  const margin = Math.max(6, cell * 0.16);
+  const steps = Math.max(1, Math.ceil(dist / 4));
+  let curX = last.x, curY = last.y;
+  let moved = false;
+
+  for (let i = 1; i <= steps; i++) {
+    const nx = last.x + (dx * i) / steps;
+    const ny = last.y + (dy * i) / steps;
+    if (!segmentCrossesWall(curX, curY, nx, ny, margin)) {
+      curX = nx; curY = ny; moved = true;
+    } else if (!segmentCrossesWall(curX, curY, nx, curY, margin)) {
+      curX = nx; moved = true;
+    } else if (!segmentCrossesWall(curX, curY, curX, ny, margin)) {
+      curY = ny; moved = true;
     } else {
       state.bumps++;
       break;
     }
   }
-  trail.push({ x: ent.x, y: ent.y, color: ent.pal.body, life: 0.7 });
+  if (moved) {
+    pathPoints.push({ x: curX, y: curY });
+    fingerLamp = { x: curX, y: curY };
+    if (Math.hypot(curX - entity.gx, curY - entity.gy) < cell * 0.45) {
+      celebrateLevel();
+    }
+  }
 }
 
 function burst(x, y, color) {
@@ -341,7 +358,9 @@ function showKissAndRewards(isMilestone) {
 function celebrateLevel() {
   if (advancing) return;
   advancing = true;
-  dragging = false;
+  drawing = false;
+  fingerLamp = null;
+  resumeLamp = null;
   const completedLevel = state.level;
   const elapsed = (performance.now() - startMs) / 1000;
   const fast = state.fastTrack && elapsed < 14 && state.bumps < 4;
@@ -354,42 +373,47 @@ function celebrateLevel() {
   tone(587.33, 0.15);
   setTimeout(() => tone(880, 0.24), 100);
   if (isMilestone) speakBravoHelen();
-  burst(entities[0].gx, entities[0].gy, '#fb7185');
+  burst(entity.gx, entity.gy, '#fb7185');
   save(); updateHud();
   setTimeout(buildMaze, isMilestone ? 1600 : 1000);
 }
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (advancing) return;
+  if (advancing || !entity) return;
   lastMove = performance.now();
-  const ent = entities[0];
-  if (!ent || ent.done) return;
-  if (Math.hypot(e.clientX - ent.x, e.clientY - ent.y) <= ent.r * 2.15) {
-    dragging = true;
+  const last = pathPoints[pathPoints.length - 1];
+  const anchor = resumeLamp || last;
+  const nearStart = Math.hypot(e.clientX - entity.sx, e.clientY - entity.sy) <= entity.r * 2.2;
+  const nearAnchor = Math.hypot(e.clientX - anchor.x, e.clientY - anchor.y) <= Math.max(42, cell * 0.85);
+  if (nearAnchor || (pathPoints.length === 1 && nearStart)) {
+    drawing = true;
     pointerId = e.pointerId;
+    resumeLamp = null;
+    fingerLamp = { x: last.x, y: last.y };
     canvas.setPointerCapture(e.pointerId);
-    targetX = e.clientX; targetY = e.clientY;
+    appendValidSegment(e.clientX, e.clientY);
     tone(440, 0.07);
   }
 });
 
 function onPointerMove(e) {
-  if (!dragging || e.pointerId !== pointerId || advancing) return;
+  if (!drawing || e.pointerId !== pointerId || advancing) return;
   lastMove = performance.now();
-  targetX = e.clientX; targetY = e.clientY;
+  appendValidSegment(e.clientX, e.clientY);
 }
 canvas.addEventListener('pointermove', onPointerMove);
 canvas.addEventListener('pointerrawupdate', onPointerMove);
 
 function releaseFinger(e) {
-  if (!dragging || (e && e.pointerId !== pointerId)) return;
-  dragging = false; pointerId = null;
-  if (advancing) return;
-  const ent = entities[0];
-  if (!ent || ent.done) return;
-  if (state.level >= 25) {
-    ent.x = ent.sx; ent.y = ent.sy; targetX = ent.sx; targetY = ent.sy;
-    trail = []; tone(240, 0.14); burst(ent.x, ent.y, '#fbbf24');
+  if (!drawing || (e && e.pointerId !== pointerId)) return;
+  drawing = false; pointerId = null;
+  fingerLamp = null;
+  if (advancing || !entity) return;
+  const last = pathPoints[pathPoints.length - 1];
+  // Never reset to start on lift; place a green resume lamp at the exact stop point
+  if (Math.hypot(last.x - entity.gx, last.y - entity.gy) >= cell * 0.45) {
+    resumeLamp = { x: last.x, y: last.y };
+    tone(523.25, 0.09);
   }
 }
 canvas.addEventListener('pointerup', releaseFinger);
@@ -413,29 +437,39 @@ function drawBadge(x, y, r, pal, icon, scale = 1, isGoal = false) {
   ctx.restore();
 }
 
+function drawLamp(x, y, color, glow, radius, pulse) {
+  ctx.save();
+  const r = radius * (0.9 + pulse * 0.22);
+  const grad = ctx.createRadialGradient(x, y, 2, x, y, r * 2.6);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.35, color);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.arc(x, y, r * 2.6, 0, Math.PI * 2); ctx.fill();
+
+  ctx.fillStyle = color;
+  ctx.shadowColor = glow;
+  ctx.shadowBlur = 16;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
 function render() {
   const now = performance.now();
-  const ent = entities[0];
-  if (ent && dragging && !advancing) {
-    const smoothX = ent.x + (targetX - ent.x) * 0.65;
-    const smoothY = ent.y + (targetY - ent.y) * 0.65;
-    moveSmooth(ent, smoothX, smoothY);
-    if (Math.hypot(ent.x - ent.gx, ent.y - ent.gy) < cell * 0.5) {
-      ent.done = true; celebrateLevel();
-    }
-  }
+  const pulse = 0.5 + 0.5 * Math.sin(now * 0.009);
 
   const bg = ctx.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, '#101b36'); bg.addColorStop(1, '#070b16');
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
 
+  // Maze walls
   ctx.save();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.58)';
   ctx.lineWidth = Math.max(3, cell * 0.065); ctx.lineCap = 'round';
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const x = offX + c * cell, y = offY + r * cell;
-      ctx.fillStyle = solutionSet.has(`${r},${c}`) ? 'rgba(52,211,153,0.05)' : 'rgba(255,255,255,0.025)';
+      ctx.fillStyle = solutionSet.has(`${r},${c}`) ? 'rgba(52,211,153,0.045)' : 'rgba(255,255,255,0.025)';
       ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
       const w = grid[r][c].w;
       ctx.beginPath();
@@ -448,26 +482,35 @@ function render() {
   }
   ctx.restore();
 
-  if (now - lastMove > 3500 && !advancing && ent) {
+  // Rose-only drawn line between start and goal (entities stay anchored)
+  if (pathPoints.length > 1) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(251, 113, 133, 0.55)';
-    ctx.setLineDash([8, 10]); ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(ent.x, ent.y); ctx.lineTo(ent.gx, ent.gy); ctx.stroke();
+    ctx.strokeStyle = '#fb7185';
+    ctx.shadowColor = 'rgba(251,113,133,0.75)';
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = Math.max(6, cell * 0.14);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(pathPoints[0].x, pathPoints[0].y);
+    for (let i = 1; i < pathPoints.length; i++) ctx.lineTo(pathPoints[i].x, pathPoints[i].y);
+    ctx.stroke();
     ctx.restore();
   }
 
-  trail = trail.filter(t => t.life > 0.03);
-  for (const t of trail) {
-    t.life *= 0.92;
-    ctx.globalAlpha = t.life * 0.65; ctx.fillStyle = t.color;
-    ctx.beginPath(); ctx.arc(t.x, t.y, cell * 0.14, 0, Math.PI * 2); ctx.fill();
+  // Green resume lamp at stop point when finger is lifted
+  if (resumeLamp && !drawing && !advancing) {
+    drawLamp(resumeLamp.x, resumeLamp.y, '#34d399', '#10b981', Math.max(9, cell * 0.16), pulse);
   }
-  ctx.globalAlpha = 1;
 
-  const pulse = 1 + Math.sin(now * 0.007) * 0.08;
-  for (const e of entities) {
-    drawBadge(e.gx, e.gy, e.r * 1.05, e.pal, e.goalIcon, pulse, true);
-    drawBadge(e.x, e.y, e.r, e.pal, e.actor, dragging ? 1.16 : 1, false);
+  // Glowing lamp ONLY at finger touch position (not along the whole line)
+  if (fingerLamp && drawing && !advancing) {
+    drawLamp(fingerLamp.x, fingerLamp.y, '#fde047', '#f59e0b', Math.max(10, cell * 0.18), pulse);
+  }
+
+  if (entity) {
+    drawBadge(entity.gx, entity.gy, entity.r * 1.05, entity.pal, entity.goalIcon, 1 + pulse * 0.08, true);
+    drawBadge(entity.x ?? entity.sx, entity.y ?? entity.sy, entity.r, entity.pal, entity.actor, 1, false);
   }
 
   particles = particles.filter(p => p.life > 0.02);
